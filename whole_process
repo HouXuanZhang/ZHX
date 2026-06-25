@@ -1,0 +1,1571 @@
+可以。下面我给你一份**可以直接拿来当毕业论文实验执行参考**的详细步骤表。
+我会把它写成这种形式：
+
+**步骤编号 → 这一步要做什么 → 产出是什么 → 需要写哪些代码 → 每个代码的用途**
+
+这样你后面做实验时，可以直接按这个顺序推进，不容易乱。
+
+你的论文核心目标是比较：
+
+* 单模态 vs 多模态
+* 无防御 vs 有防御
+* equal fusion vs weighted fusion
+
+并回答你 proposal 里的三个研究问题。
+
+---
+
+# 一、整体实验路线图
+
+整个实验我建议你分成 **7个阶段**：
+
+1. 数据准备
+2. 数据划分与读取
+3. 单模态 baseline
+4. 多模态 baseline
+5. 对抗攻击实验
+6. 对抗训练实验
+7. 结果整理与论文作图
+
+---
+
+# 二、详细步骤总表
+
+---
+
+## 阶段1：数据准备
+
+---
+
+### 步骤1：整理 Indiana 数据集原始文件
+
+#### 你要做什么
+
+确认你已经有以下原始数据：
+
+* `indiana_reports.csv`
+* `indiana_projections.csv`
+* 图像文件夹（frontal / lateral X-ray）
+
+参考论文也是基于这两个表整理数据，并把 frontal、lateral、text、diagnosis 合成统一样本。
+
+#### 这一步的产出
+
+你要明确：
+
+* 原始 csv 在哪里
+* 图像文件路径格式是什么
+* 每个 uid 是否都能匹配到 frontal 和 lateral
+
+#### 需要写的代码
+
+**暂时不用正式写训练代码**，先写一个数据检查脚本：
+
+### `check_raw_data.py`
+
+**用途：**
+
+* 检查 csv 列名
+* 检查 uid 是否重复
+* 检查图像路径是否存在
+* 检查 frontal/lateral 是否缺失
+
+---
+
+### 步骤2：合并原始数据，生成统一 metadata
+
+#### 你要做什么
+
+把：
+
+* `indiana_reports.csv`
+* `indiana_projections.csv`
+
+按 `uid` 合并成一张总表，每一行是一个样本。
+
+统一字段建议是：
+
+```text
+uid
+frontal_image_path
+lateral_image_path
+text_caption
+label
+```
+
+文本 `text_caption` 可以按参考论文那样拼接：
+
+```text
+Impression + Findings + Indication
+```
+
+
+
+#### 这一步的产出
+
+一个总表：
+
+```text
+data/metadata/all_samples.csv
+```
+
+#### 需要写的代码
+
+### `prepare_indiana_dataset.py`
+
+**用途：**
+
+* 读取两个原始 csv
+* 根据 `projection` 找 frontal / lateral
+* 拼接文本
+* 统一 label
+* 过滤坏样本
+* 输出 `all_samples.csv`
+
+---
+
+### 步骤3：做数据清洗
+
+#### 你要做什么
+
+清洗不合格样本，比如：
+
+* 没有 frontal 图
+* 没有 lateral 图
+* 文本为空
+* label 缺失
+* 图像路径不存在
+
+#### 这一步的产出
+
+一个干净的、可训练的数据表。
+
+#### 需要写的代码
+
+这一步通常直接写在：
+
+### `prepare_indiana_dataset.py`
+
+**里面完成**
+
+你也可以单独拆一个：
+
+### `clean_metadata.py`
+
+**用途：**
+
+* 对 `all_samples.csv` 做二次过滤
+* 统计保留样本数
+* 保存清洗后的 metadata
+
+---
+
+## 阶段2：数据划分与读取
+
+---
+
+### 步骤4：划分 train / val / test
+
+#### 你要做什么
+
+把清洗后的总表划分成：
+
+* train
+* val
+* test
+
+建议比例：
+
+```text
+70 / 10 / 20
+```
+
+和你 proposal 保持一致。
+
+#### 这一步的产出
+
+3个 csv：
+
+```text
+train.csv
+val.csv
+test.csv
+```
+
+#### 需要写的代码
+
+### `split_dataset.py`
+
+**用途：**
+
+* 读取 `all_samples.csv`
+* 按固定随机种子划分
+* 可选择 stratified split
+* 输出 train / val / test csv
+
+---
+
+### 步骤5：写图像预处理
+
+#### 你要做什么
+
+定义训练和测试时的图像预处理流程。
+
+建议：
+
+* Resize 到 224 或 256
+* ToTensor
+* Normalize
+
+#### 这一步的产出
+
+一个统一的 transform 模块。
+
+#### 需要写的代码
+
+### `transforms.py`
+
+**用途：**
+
+* 定义 `get_train_transforms()`
+* 定义 `get_val_transforms()`
+* 定义 `get_test_transforms()`
+
+这样后面所有模型都能统一调用。
+
+---
+
+### 步骤6：写 Dataset 和 DataLoader
+
+#### 你要做什么
+
+实现一个 PyTorch Dataset，能同时读取：
+
+* frontal 图像
+* lateral 图像
+* 文本
+* label
+
+#### 这一步的产出
+
+一个能直接被训练代码调用的数据读取模块。
+
+#### 需要写的代码
+
+### `dataset.py`
+
+**用途：**
+
+* 读取 csv
+* 加载 frontal/lateral 图像
+* 调用 transform
+* tokenizer 编码文本
+* 返回模型所需输入
+
+建议返回格式：
+
+```python
+{
+    "frontal_image": ...,
+    "lateral_image": ...,
+    "input_ids": ...,
+    "attention_mask": ...,
+    "label": ...
+}
+```
+
+---
+你在训练模型的时候只保留最好表现的一个模型，其他的都不要。定时删除。
+
+## 阶段3：单模态 baseline
+
+---
+
+### 步骤7：实现图像单模态模型 MI
+
+#### 你要做什么
+
+先做 image-only baseline。
+
+结构建议：
+
+```text
+frontal image -> CNN
+lateral image -> CNN
+两路特征 concat
+-> classifier
+-> binary output
+```
+
+#### 这一步的产出
+
+图像模型定义文件。
+
+#### 需要写的代码
+
+### `models/image_model.py`
+
+**用途：**
+
+* 加载 ResNet18
+* 提取 frontal 和 lateral 特征
+* 特征拼接
+* 分类输出 logits
+
+---
+
+### 步骤8：实现文本单模态模型 MT
+
+#### 你要做什么
+
+做 text-only baseline。
+
+结构建议：
+
+```text
+text -> BERT / ClinicalBERT -> CLS -> classifier
+```
+
+#### 这一步的产出
+
+文本模型定义文件。
+
+#### 需要写的代码
+
+### `models/text_model.py`
+
+**用途：**
+
+* 加载 BERT / BioClinicalBERT
+* 取 CLS 表示
+* 接全连接层做二分类
+
+---
+
+### 步骤9：写基础 loss 和 metric
+
+#### 你要做什么
+
+为二分类统一写 loss 和评估指标。
+
+#### 这一步的产出
+
+一个可复用的训练辅助模块。
+
+#### 需要写的代码
+
+### `losses.py`
+
+**用途：**
+
+* BCEWithLogitsLoss
+* 后面也能扩展 adversarial loss
+
+### `utils.py`
+
+**用途：**
+
+* accuracy 计算
+* F1 计算
+* seed 固定
+* 日志打印
+* 保存 checkpoint
+
+---
+
+### 步骤10：训练 image-only baseline
+
+#### 你要做什么
+
+训练 MI，只用图像输入。
+
+#### 这一步的产出
+
+* 最优模型权重
+* clean test 指标
+
+#### 需要写的代码
+
+### `train_baseline.py`
+
+**用途：**
+
+* 统一训练 clean baseline
+* 通过参数控制训练哪种模型
+
+比如：
+
+```bash
+python train_baseline.py --model image
+```
+
+这个文件会：
+
+* 加载 dataset
+* 构建 image model
+* 训练
+* 验证
+* 保存 best model
+
+---
+
+### 步骤11：训练 text-only baseline
+
+#### 你要做什么
+
+训练 MT，只用文本输入。
+
+#### 这一步的产出
+
+* 文本模型权重
+* clean test 指标
+
+#### 需要写的代码
+
+还是用：
+
+### `train_baseline.py`
+
+**用途：**
+通过参数切换：
+
+```bash
+python train_baseline.py --model text
+```
+
+---
+
+### 步骤12：评估两个单模态 baseline
+
+#### 你要做什么
+
+在 test set 上评估：
+
+* Accuracy
+* F1
+
+#### 这一步的产出
+
+第一版 baseline 结果表。
+
+#### 需要写的代码
+
+### `evaluate.py`
+
+**用途：**
+
+* 加载已训练模型
+* 在 clean test 上计算指标
+* 保存结果到 csv / json
+
+---
+
+## 阶段4：多模态 baseline
+
+---
+
+### 步骤13：实现 equal late fusion
+
+#### 你要做什么
+
+定义最基础的多模态融合：
+
+```python
+z = 0.5 * z_img + 0.5 * z_txt
+```
+
+这是你的 baseline fusion。
+
+#### 这一步的产出
+
+一个多模态等权重融合模型。
+
+#### 需要写的代码
+
+### `models/fusion_model.py`
+
+**用途：**
+
+* 调用 image model
+* 调用 text model
+* 实现 equal fusion
+* 输出最终 logits
+
+---
+
+### 步骤14：实现 weighted late fusion
+
+#### 你要做什么
+
+实现你的核心方法：
+
+```python
+z = w_img * z_img + w_txt * z_txt
+```
+
+建议用 softmax 约束：
+
+```python
+[w_img, w_txt] = softmax([a_img, a_txt])
+```
+
+这样保证：
+
+* 非负
+* 和为1
+
+#### 这一步的产出
+
+你的 proposed model。
+
+#### 需要写的代码
+
+还是：
+
+### `models/fusion_model.py`
+
+**用途：**
+除了 equal fusion，再加一个 `WeightedLateFusionModel`
+
+---
+
+### 步骤15：训练 equal fusion baseline
+
+#### 你要做什么
+
+在 clean data 上训练普通 late fusion 模型。
+
+#### 这一步的产出
+
+* equal fusion 权重
+* clean performance
+
+#### 需要写的代码
+
+### `train_baseline.py`
+
+**用途：**
+支持：
+
+```bash
+python train_baseline.py --model mm_equal
+```
+
+---
+
+### 步骤16：训练 weighted fusion baseline
+
+#### 你要做什么
+
+在 clean data 上训练你的 weighted fusion 模型。
+
+#### 这一步的产出
+
+* weighted fusion 权重
+* clean performance
+
+#### 需要写的代码
+
+还是：
+
+### `train_baseline.py`
+
+**用途：**
+支持：
+
+```bash
+python train_baseline.py --model mm_weighted
+```
+
+---
+
+### 步骤17：比较 clean 下所有 baseline
+
+#### 你要做什么
+
+比较这4个模型：
+
+* MI
+* MT
+* MM-equal
+* MM-weighted
+
+#### 这一步的产出
+
+论文里的第一张 clean performance 表。
+
+#### 需要写的代码
+
+### `evaluate.py`
+
+**用途：**
+
+* 统一评估 4 个模型
+* 输出 clean 指标总表
+
+---
+
+## 阶段5：对抗攻击实验
+
+---
+
+### 步骤18：实现图像攻击 FGSM
+
+#### 你要做什么
+
+实现 FGSM 图像攻击。
+
+#### 这一步的产出
+
+一个能生成 adversarial image 的函数。
+
+#### 需要写的代码
+
+### `attacks/attacks_image.py`
+
+**用途：**
+实现：
+
+```python
+fgsm_attack(model, x, y, epsilon)
+```
+
+---
+
+### 步骤19：实现图像攻击 PGD
+
+#### 你要做什么
+
+实现 PGD 攻击。
+
+#### 这一步的产出
+
+更强的图像攻击函数。
+
+#### 需要写的代码
+
+还是：
+
+### `attacks/attacks_image.py`
+
+**用途：**
+实现：
+
+```python
+pgd_attack(model, x, y, epsilon, alpha, steps)
+```
+
+---
+
+### 步骤20：实现文本攻击：删词
+
+#### 你要做什么
+
+做 word deletion attack。
+
+例如：
+
+* 删除 20% 单词
+* 删除 50% 单词
+
+#### 这一步的产出
+
+一个文本攻击函数。
+
+#### 需要写的代码
+
+### `attacks/attacks_text.py`
+
+**用途：**
+实现：
+
+```python
+delete_words(text, ratio)
+```
+
+---
+
+### 步骤21：实现文本攻击：同义词替换
+
+#### 你要做什么
+
+做 synonym replacement。
+
+#### 这一步的产出
+
+一个简单 NLP attack 函数。
+
+#### 需要写的代码
+
+还是：
+
+### `attacks/attacks_text.py`
+
+**用途：**
+实现：
+
+```python
+synonym_replace(text, ratio)
+```
+
+---
+
+### 步骤22：先做单模态的攻击测试
+
+#### 你要做什么
+
+先不要一上来测所有模型。
+
+先测：
+
+* MI 在 FGSM / PGD 下掉多少
+* MT 在 text attack 下掉多少
+
+#### 这一步的产出
+
+你对攻击模块是否正常有初步判断。
+
+#### 需要写的代码
+
+### `evaluate.py`
+
+**用途：**
+支持 attack 模式，例如：
+
+```bash
+python evaluate.py --model image --attack fgsm
+python evaluate.py --model text --attack synonym
+```
+
+---
+
+### 步骤23：做无防御的完整鲁棒性实验
+
+#### 你要做什么
+
+这是你的 **R1** 实验。
+
+对 clean-trained 模型，在以下条件下评估：
+
+1. clean
+2. image attack
+3. text attack
+4. joint attack
+
+比较：
+
+* MI
+* MT
+* MM-equal
+* MM-weighted
+
+#### 这一步的产出
+
+论文最关键的主结果之一。
+
+#### 需要写的代码
+
+### `evaluate.py`
+
+**用途：**
+
+* 支持图像攻击
+* 支持文本攻击
+* 支持双模态攻击
+* 输出总结果表
+
+### 可选再加：
+
+### `run_experiments.py`
+
+**用途：**
+批量跑：
+
+* 不同 epsilon
+* 不同攻击类型
+* 不同模型
+* 自动保存结果
+
+---
+
+#### 正式记录摘要（选定攻击强度后，见 `stage5`）
+
+- **文档**：数值表与混淆矩阵见 **`stage5`**；命令与参数说明见 **`stage5_adversarial_attacks.md`**「选定攻击强度与正式实验结果」。
+- **设定**：Image backbone **ResNet18**；checkpoint **`runs/resnet18/baseline_image|mm_equal|mm_weighted/best.pt`**；评估时 **`--backbone resnet18`**；图像攻击 **`--eps-space pixel`**；主报告 **ε = 1×10⁻⁴**；PGD **`--pgd-steps 10`**、**α = ε/steps**；joint 文本 **`--text-attack synonym --text-ratio 0.2`**。
+- **要点**：ε=5e-4 时 MI 接近完全失效（对照）；在 ε=1e-4 下 **MM-equal / MM-weighted** 的 joint 指标仍显著高于 MI 的纯图像攻击，符合「多模态更鲁棒」预期。
+
+---
+
+可以。我按你现在已经确定的路线，把**第六阶段改成“只做多模态防御”**的版本，并把实现细节写具体一点。
+
+你原始的第六阶段，核心是做 `MI-adv / MT-adv / MM-equal-adv / MM-weighted-adv` 的对抗训练和统一评估。现在这部分需要改，因为你已经决定**不单独做 MI、MT 防御**，而是把重心放在 **MM-equal、MM-weighted、MM-dynamic、MM-dynamic-adv** 上。这个调整和你原始阶段 6 的结构是同一风格，只是研究重点从“单模态 + 多模态全做”改成“只做多模态防御”。
+
+另外，你现有攻击结果也支持这样改：图像单模态在 `epsilon=0.0005` 时几乎已经完全崩掉，而 `epsilon=0.0001` 还能保留可比较性；联合攻击下，`MM-equal` 在 FGSM/PGD + synonym(0.2) 下 Accuracy 分别是 `0.7944 / 0.7234`，而 `MM-weighted` 是 `0.8654 / 0.8580`，说明现在最值得继续往下做的是**多模态融合防御**，不是再去扩展 MI/MT 防御分支。
+
+---
+
+# 修正版：阶段6：多模态防御实验
+
+## 步骤24：固定防御实验配置，并实现统一 loss 结构
+
+### 你要做什么
+
+先把第六阶段的训练配置固定下来，不再为每个模型分别训练 `FGSM-adv` 和 `PGD-adv` 两套。
+
+### 建议采用的方法
+
+训练时统一使用一套 **joint adversarial training**：
+
+* image attack：`FGSM, epsilon=0.0001`
+* text attack：`synonym replacement, ratio=0.2`
+
+测试时再额外加入更强的：
+
+* image PGD：`epsilon=0.0001, steps=10, alpha=0.00001`
+
+这样做的原因是：`0.0005` 太强，不适合作为主训练强度；而 `0.0001 + synonym(0.2)` 已经能区分模型优劣。
+
+### 这一步的产出
+
+统一的训练损失函数和防御配置。
+
+### 推荐写的代码
+
+`losses.py`
+`defense_config.py`
+
+### 技术细节
+
+建议把 loss 统一成下面这套：
+
+```python
+L_clean = CE(z_fuse_clean, y) + lambda_uni * (CE(z_img_clean, y) + CE(z_txt_clean, y))
+L_adv   = CE(z_fuse_adv, y)   + lambda_uni * (CE(z_img_adv, y) + CE(z_txt_adv, y))
+L_total = beta * L_clean + (1 - beta) * L_adv
+```
+
+推荐初始值：
+
+* `beta = 0.5`
+* `lambda_uni = 0.2`
+
+这里加单模态辅助损失的目的，是让 image 分支和 text 分支本身也保持判别能力，不要所有压力都堆到 fused logits 上。
+
+---
+
+## 步骤25：实现 `MM-dynamic` 的动态融合模块
+
+### 你要做什么
+
+新增一个真正的 **方法2：Fusion-level Defense**，也就是 `MM-dynamic`。
+
+### 建议采用的方法
+
+不要只用 `softmax(logits).max()` 做权重。更可靠的方法是参考 **QMF** 的思路，用 **energy-based uncertainty** 来估计每个模态的可靠性，再做样本级动态加权。QMF 明确提出：对低质量模态数据，动态融合比静态融合更稳；而且它用的就是 energy-based uncertainty。与此同时，NeurIPS 2020 的 energy-based OOD 论文指出，softmax confidence 会过度自信，而 energy score 比 softmax 更可靠。([Proceedings of Machine Learning Research][1])
+
+### 这一步的产出
+
+一个可直接替换 equal / weighted late fusion 的 `dynamic fusion` 模块。
+
+### 推荐写的代码
+
+`fusion.py`
+或 `models/fusion.py`
+
+### 技术细节
+
+推荐直接实现一个 **QMF-lite**：
+
+```python
+E_img = -T_img * torch.logsumexp(z_img / T_img, dim=1, keepdim=True)
+E_txt = -T_txt * torch.logsumexp(z_txt / T_txt, dim=1, keepdim=True)
+
+s_img = -E_img
+s_txt = -E_txt
+
+scores = torch.cat([s_img, s_txt], dim=1) / tau
+weights = torch.softmax(scores, dim=1)
+
+w_img = weights[:, 0:1]
+w_txt = weights[:, 1:2]
+
+z_fuse = w_img * z_img + w_txt * z_txt
+```
+
+推荐初始设置：
+
+* `T_img = T_txt = 1.0`
+* `tau = 2.0`
+
+同时把 `w_img`、`w_txt` 记录下来，后面论文里可以分析：
+
+* clean 下平均权重
+* image attack 下平均权重
+* text attack 下平均权重
+
+这会让你的 `MM-dynamic` 更像一个完整方法，不只是“换个融合公式”。
+
+---
+
+## 步骤26：训练 `MM-dynamic`
+
+### 你要做什么
+
+训练只带动态融合、不带对抗训练的模型，作为 **方法2** 的独立版本。
+
+### 这一步的产出
+
+`MM-dynamic`
+
+### 推荐写的代码
+
+在你现有 `train.py` 基础上加一个：
+
+`train_dynamic.py`
+或者让原训练脚本支持：
+
+```bash
+python train_adv.py --model mm_dynamic --defense none
+```
+
+### 技术细节
+
+这一步只用 **clean data** 训练，不做 adv sample：
+
+```python
+z_img, z_txt = model.encode_modalities(img, txt)
+z_fuse, w_img, w_txt = dynamic_fusion(z_img, z_txt)
+loss = CE(z_fuse, y) + lambda_uni * (CE(z_img, y) + CE(z_txt, y))
+```
+
+训练注意点：
+
+* 验证集保存 best model 时，优先看 `F1` 或 `Balanced Accuracy`
+* 每个 epoch 额外记录 `mean(w_img), mean(w_txt)`
+
+---
+
+## 步骤27：训练 `MM-equal-adv` 和 `MM-weighted-adv`
+
+### 你要做什么
+
+这一步对应 **方法1：Adversarial Training**。
+
+### 这一步的产出
+
+* `MM-equal-adv`
+* `MM-weighted-adv`
+
+### 推荐写的代码
+
+`train_adv.py`
+
+### 技术细节
+
+这里不要再拆成：
+
+* image-only adv training
+* text-only adv training
+* joint adv training
+
+直接统一做 **joint adversarial training** 就行。
+
+每个 batch 的流程建议固定成：
+
+### 1）先跑 clean forward
+
+```python
+z_img_clean, z_txt_clean, z_fuse_clean = model(img, txt)
+```
+
+### 2）生成 adv image
+
+FGSM 用 fused loss 对图像求梯度：
+
+```python
+img_adv = img.detach().clone().requires_grad_(True)
+z_img_tmp, z_txt_tmp, z_fuse_tmp = model(img_adv, txt)
+loss_attack = CE(z_fuse_tmp, y)
+grad = torch.autograd.grad(loss_attack, img_adv)[0]
+img_adv = torch.clamp(img_adv + eps * grad.sign(), min_val, max_val).detach()
+```
+
+### 3）生成 adv text
+
+文本直接复用你现有 synonym attack 函数：
+
+```python
+txt_adv = synonym_replace(txt_raw, ratio=0.2)
+```
+
+注意：
+
+* 文本攻击发生在 tokenizer 之前
+* 训练时在线生成即可
+* 如果波动太大，再改成离线缓存 attacked text
+
+### 4）跑 adv forward
+
+```python
+z_img_adv, z_txt_adv, z_fuse_adv = model(img_adv, txt_adv)
+```
+
+### 5）计算总 loss
+
+```python
+L_clean = CE(z_fuse_clean, y) + lambda_uni * (CE(z_img_clean, y) + CE(z_txt_clean, y))
+L_adv   = CE(z_fuse_adv, y)   + lambda_uni * (CE(z_img_adv, y) + CE(z_txt_adv, y))
+loss    = 0.5 * L_clean + 0.5 * L_adv
+```
+
+### 6）更新参数
+
+```python
+optimizer.zero_grad()
+loss.backward()
+optimizer.step()
+```
+
+额外建议：
+
+* 生成 adv image 时先 `model.eval()`，提高攻击稳定性
+* 真正更新参数时再 `model.train()`
+* `MM-weighted-adv` 继续用你现在 baseline 里的固定融合权重，保证公平比较
+
+---
+
+## 步骤28：训练 `MM-dynamic-adv`
+
+### 你要做什么
+
+这一步是你的**主方法**：方法1 + 方法2。
+
+### 这一步的产出
+
+`MM-dynamic-adv`
+
+### 推荐写的代码
+
+还是 `train_adv.py`，但支持：
+
+```bash
+python train_adv.py --model mm_dynamic --defense adv
+```
+
+### 技术细节
+
+它和步骤27的训练流程完全一样，唯一变化是：
+
+* 融合方式从 `equal / weighted` 改成 `dynamic fusion`
+
+也就是说 clean 和 adv 两次 forward 都要经过：
+
+```python
+z_fuse, w_img, w_txt = dynamic_fusion(z_img, z_txt)
+```
+
+总 loss 还是：
+
+```python
+loss = 0.5 * L_clean + 0.5 * L_adv
+```
+
+这里你不需要再额外训练一套 `MM-dynamic-fgsm-adv` 和 `MM-dynamic-pgd-adv`。
+只保留这一版主训练模型就够了。
+
+---
+
+## 步骤29：做有防御的完整鲁棒性实验
+
+### 你要做什么
+
+这一部分要从原来的：
+
+* MI-adv
+* MT-adv
+* MM-equal-adv
+* MM-weighted-adv
+
+改成：
+
+* `MM-equal`
+* `MM-weighted`
+* `MM-dynamic`
+* `MM-equal-adv`
+* `MM-weighted-adv`
+* `MM-dynamic-adv`
+
+原始阶段 6 的“统一评估 defended 模型”思路保留，但比较对象要改成上面这 6 个。
+
+### 推荐写的代码
+
+`evaluate.py`
+
+### 技术细节
+
+测试矩阵建议固定成：
+
+* clean
+* image attack: FGSM `epsilon=0.0001`
+* image attack: PGD `epsilon=0.0001, steps=10, alpha=0.00001`
+* text attack: synonym `ratio=0.2`
+* joint attack: FGSM + synonym
+* joint attack: PGD + synonym
+
+记录指标：
+
+* Accuracy
+* F1
+* Balanced Accuracy
+* Macro-F1
+* Loss
+
+如果是 `MM-dynamic` / `MM-dynamic-adv`，再额外输出：
+
+* clean 下 `mean(w_img), mean(w_txt)`
+* image attack 下 `mean(w_img), mean(w_txt)`
+* text attack 下 `mean(w_img), mean(w_txt)`
+* joint attack 下 `mean(w_img), mean(w_txt)`
+
+这样你就能在论文里证明：
+
+* 动态融合不是“黑箱”
+* 它在攻击场景下确实在降低受损模态的权重
+
+---
+
+# 你这一阶段最终应该做成什么样
+
+## 你真正要训练的模型
+
+* `MM-dynamic`
+* `MM-equal-adv`
+* `MM-weighted-adv`
+* `MM-dynamic-adv`
+
+## 你保留做 baseline 的模型
+
+* `MM-equal`
+* `MM-weighted`
+
+## 你这一阶段的三类方法
+
+* **方法1：Adversarial Training**
+
+  * `MM-equal-adv`
+  * `MM-weighted-adv`
+
+* **方法2：Fusion-level Defense**
+
+  * `MM-dynamic`
+
+* **方法1 + 方法2**
+
+  * `MM-dynamic-adv`
+
+
+## 阶段7：结果整理与论文作图
+
+---
+
+### 步骤30：汇总所有结果表
+
+#### 你要做什么
+
+把各阶段结果统一整理成：
+
+* clean baseline 表
+* undefended robustness 表
+* defended robustness 表
+* ablation 表
+
+#### 这一步的产出
+
+论文里的表格数据源。
+
+#### 需要写的代码
+
+### `utils.py`
+
+**用途：**
+
+* 保存每次实验结果
+* 合并 csv
+* 生成总结果表
+
+或者单独写：
+
+### `collect_results.py`
+
+**用途：**
+专门整理结果
+
+---
+
+### 步骤31：画柱状图和曲线图
+
+#### 你要做什么
+
+画论文中的实验图：
+
+* 模型 vs F1 柱状图
+* epsilon vs F1 曲线图
+* clean vs attack 对比图
+
+#### 这一步的产出
+
+论文图表。
+
+#### 需要写的代码
+
+### `plot_results.py`
+
+**用途：**
+
+* 读取结果 csv
+* 画图
+* 保存 png / pdf
+
+---
+
+### 步骤32：导出对抗样本示意图
+
+#### 你要做什么
+
+保存一些：
+
+* 原图
+* FGSM 图
+* PGD 图
+
+用于论文展示。
+
+#### 这一步的产出
+
+论文中的 visual examples。
+
+#### 需要写的代码
+
+### `save_adv_examples.py`
+
+**用途：**
+
+* 保存攻击前后图像
+* 可附带预测标签
+
+---
+
+# 三、按文件维度整理：你最终应该有哪些代码
+
+下面是我最推荐你的正式项目版本。
+
+---
+
+## A. 数据准备类
+
+### 1. `check_raw_data.py`
+
+检查原始数据是否完整
+
+### 2. `prepare_indiana_dataset.py`
+
+合并原始 csv，生成总 metadata
+
+### 3. `split_dataset.py`
+
+划分 train/val/test
+
+---
+
+## B. 数据读取类
+
+### 4. `dataset.py`
+
+定义 Dataset
+
+### 5. `transforms.py`
+
+定义图像 transform
+
+---
+
+## C. 模型类
+
+### 6. `models/image_model.py`
+
+图像单模态模型 MI
+
+### 7. `models/text_model.py`
+
+文本单模态模型 MT
+
+### 8. `models/fusion_model.py`
+
+多模态模型 MM（equal / weighted）
+
+---
+
+## D. 训练辅助类
+
+### 9. `losses.py`
+
+loss 定义
+
+### 10. `utils.py`
+
+seed、metric、checkpoint、logging
+
+### 11. `config.py`
+
+统一放超参数
+
+---
+
+## E. 攻击类
+
+### 12. `attacks/attacks_image.py`
+
+FGSM / PGD
+
+### 13. `attacks/attacks_text.py`
+
+synonym / deletion
+
+---
+
+## F. 训练与评估类
+
+### 14. `train_baseline.py`
+
+clean baseline 训练
+
+### 15. `train_adv.py`
+
+adversarial training
+
+### 16. `evaluate.py`
+
+统一评估
+
+---
+
+## G. 结果输出类
+
+### 17. `collect_results.py`
+
+整理实验结果
+
+### 18. `plot_results.py`
+
+作图
+
+### 19. `save_adv_examples.py`
+
+导出对抗样本图
+
+### 20. `run_experiments.py`
+
+批量跑实验
+
+---
+
+# 四、如果你不想写20个文件，最推荐你的精简版
+
+如果你觉得上面太多，那我建议你实际先写 **14个核心文件**，就够做毕业论文了：
+
+1. `prepare_indiana_dataset.py`
+2. `split_dataset.py`
+3. `dataset.py`
+4. `transforms.py`
+5. `models/image_model.py`
+6. `models/text_model.py`
+7. `models/fusion_model.py`
+8. `losses.py`
+9. `utils.py`
+10. `attacks/attacks_image.py`
+11. `attacks/attacks_text.py`
+12. `train_baseline.py`
+13. `train_adv.py`
+14. `evaluate.py`
+
+这是我最推荐你的版本。
+
+---
+
+# 五、你真正开始写代码时的先后顺序
+
+你不要按文件夹顺序写，要按“实验推进顺序”写。
+
+最合理的写法是：
+
+### 第一批先写
+
+1. `prepare_indiana_dataset.py`
+2. `split_dataset.py`
+3. `dataset.py`
+4. `transforms.py`
+
+先把数据打通。
+
+### 第二批再写
+
+5. `models/image_model.py`
+6. `models/text_model.py`
+7. `train_baseline.py`
+8. `evaluate.py`
+
+先把单模态 baseline 做出来。
+
+### 第三批再写
+
+9. `models/fusion_model.py`
+
+把多模态 baseline 做出来。
+
+### 第四批再写
+
+10. `attacks/attacks_image.py`
+11. `attacks/attacks_text.py`
+
+开始做攻击实验。
+
+### 第五批再写
+
+12. `train_adv.py`
+13. `losses.py`
+
+开始做 defense。
+
+### 第六批最后写
+
+14. `utils.py`
+
+如果前面没写全，这时候再补日志、checkpoint、metrics 也行。
+
+---
+
+# 六、最适合你执行的实验时间表
+
+---
+
+## 第1周
+
+* 检查原始数据
+* 写 `prepare_indiana_dataset.py`
+* 写 `split_dataset.py`
+
+## 第2周
+
+* 写 `dataset.py`
+* 写 `transforms.py`
+* 跑通 dataloader
+
+## 第3周
+
+* 写 `image_model.py`
+* 训练 image-only baseline
+
+## 第4周
+
+* 写 `text_model.py`
+* 训练 text-only baseline
+
+## 第5周
+
+* 写 `fusion_model.py`
+* 训练 mm_equal / mm_weighted baseline
+
+## 第6周
+
+* 写 `attacks_image.py`
+* 写 `attacks_text.py`
+* 做 undefended robustness test
+
+## 第7周
+
+* 写 `train_adv.py`
+* 做 image/text/multimodal adversarial training
+
+## 第8周
+
+* 做 defended robustness test
+* 汇总表格
+
+## 第9周
+
+* 画图
+* 生成 adversarial examples
+
+## 第10周
+
+* 写论文实验部分
+* 补消融实验
+
+---
+
+# 七、你后面真正做实验时，最重要的执行原则
+
+你后面参考这份表时，要记住这4条，不然很容易把项目做乱：
+
+### 1. 先 clean baseline，再 attack
+
+不要一开始就写 PGD、同义词替换这些。
+先确保 image-only 和 text-only 都能正常训练。
+
+### 2. 先单模态，再多模态
+
+先把 MI 和 MT 做好，再做 fusion。
+
+### 3. 先无防御实验，再有防御实验
+
+先证明模型会被攻击，再证明你的方法能防。
+
+### 4. 任何阶段都要保存结果
+
+每跑完一个实验，就保存：
+
+* model checkpoint
+* config
+* test result csv
+
+不然后期你会很痛苦。
+
+---
+
+# 八、给你的最终结论
+
+如果你把这套流程落实下来，你的毕业论文实验部分就会非常清晰：
+
+* 数据怎么准备
+* 模型怎么搭
+* 攻击怎么做
+* 防御怎么做
+* 对比怎么做
+* 图表怎么出
+
+这已经是一个**完整本科毕业论文实验框架**了。
+
+下一步最适合做的是：
+我帮你把这 **14个核心代码文件的内部函数结构** 也列出来，比如每个文件里具体要有哪些 `class`、`function`、输入输出是什么。
+
+---
+
+## 2026-03-24 — 结果文档同步（阶段6图表产出）
+
+基于 `results/final/all_attack_results.csv`，已完成论文图表的层次化产出并同步到记录目录：
+
+- 层次一（总结果，8 模型）：
+  - `result_picture/table_picture1/table1_level1_main_results.csv`
+  - `result_picture/table_picture1/fig1_level1_main_results.png/.pdf`
+- 层次二（防御对比，6 个 MM 模型）：
+  - `result_picture/table_picture2/table2_defense_comparison.csv`
+  - `result_picture/table_picture2/table2_robustness_drop.csv`
+  - `result_picture/table_picture2/fig2_defense_comparison.png/.pdf`
+  - `result_picture/table_picture2/fig2_drop_bar.png/.pdf`
+
+层次二模型展示顺序已调整为“无防御/有防御配对”：
+- `MM-equal` ↔ `MM-equal-adv`
+- `MM-weighted` ↔ `MM-weighted-adv`
+- `MM-dynamic` ↔ `MM-dynamic-adv`
+
+图表均按论文风格统一导出（serif、白底、浅灰 y 轴虚线网格、黑色边框、`dpi=300`、`png+pdf`）。

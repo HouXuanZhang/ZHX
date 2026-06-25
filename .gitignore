@@ -1,0 +1,44 @@
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Local environments
+.env
+.venv/
+venv/
+env/
+.idea/
+.vscode/
+
+# Datasets and generated metadata
+data/
+images/
+indiana_reports.csv
+indiana_projections.csv
+*.csv
+!result_picture/*.py
+
+# Model weights and checkpoints
+runs/
+pre_trained/
+*.pt
+*.pth
+*.bin
+*.ckpt
+*.safetensors
+
+# Generated outputs
+results/
+figures/
+capstonefinal/
+writepaper/
+*.png
+*.jpg
+*.jpeg
+*.pdf
+*.aux
+*.bbl
+*.blg
+*.log
+*.out
+*.synctex.gz

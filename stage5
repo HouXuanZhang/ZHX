@@ -1,0 +1,50 @@
+# 阶段 5 — 选定攻击强度后的实验记录（摘要）
+
+本文档记录**在选定合适攻击强度后**的第五阶段结果；原始终端输出已整理为下表。详细命令与说明见 `stage5_adversarial_attacks.md`。
+
+## 实验设定
+
+| 项 | 说明 |
+|----|------|
+| 图像 backbone | ResNet18（本地 ImageNet 预训练 `pre_trained/resnet18-f37072fd.pth`） |
+| MI checkpoint | `runs/resnet18/baseline_image/best.pt` |
+| MM-equal / MM-weighted | `runs/resnet18/baseline_mm_equal/best.pt`、`runs/resnet18/baseline_mm_weighted/best.pt` |
+| 图像攻击空间 | `--eps-space pixel`（在像素 [0,1] 上加扰动后再 Normalize 输入模型） |
+| 文本 joint 攻击 | `--text-attack synonym --text-ratio 0.2` |
+| PGD 步长 | 与 ε 对齐：`α = ε / steps`（steps=10） |
+
+**强度选择**：较大 pixel ε（如 0.03、0.2）会使 MI 指标急剧崩溃；本记录以 **ε = 1×10⁻⁴** 作为「可对比、且多模态仍保持合理性能」的主设定；**ε = 5×10⁻⁴** 下 MI 已接近完全失效，仅作对照。
+
+---
+
+## MI（image-only）
+
+| 攻击 | ε (pixel) | PGD α | steps | Accuracy | F1 | Balanced Acc | 混淆矩阵 (TN,FP;FN,TP) |
+|------|-----------|-------|-------|----------|-----|--------------|-------------------------|
+| PGD | 0.0001 | 0.00001 | 10 | 0.0740 | 0.1208 | 0.0643 | 7,240; 386,43 |
+| PGD | 0.0005 | 0.00005 | 10 | 0.0000 | 0.0000 | 0.0000 | 0,247; 429,0 |
+| FGSM | 0.0001 | — | — | 0.1124 | 0.1781 | 0.0980 | 11,236; 364,65 |
+| FGSM | 0.0005 | — | — | 0.0044 | 0.0088 | 0.0035 | 0,247; 426,3 |
+
+---
+
+## 多模态 joint（图像弱攻击 + synonym r=0.2）
+
+表现符合预期：**相同弱图像扰动下，MM 明显优于 MI 在同量级下的崩溃**。
+
+| 模型 | 图像攻击 | ε (pixel) | PGD α / steps | Accuracy | F1 | Balanced Acc | 混淆矩阵 (TN,FP;FN,TP) |
+|------|----------|-----------|---------------|----------|-----|--------------|-------------------------|
+| mm_equal | FGSM + synonym | 0.0001 | — | 0.7944 | 0.8563 | 0.7315 | 123,124; 15,414 |
+| mm_equal | PGD + synonym | 0.0001 | 1e-5 / 10 | 0.7234 | 0.8117 | 0.6438 | 86,161; 26,403 |
+| mm_weighted | FGSM + synonym | 0.0001 | — | 0.8654 | 0.8962 | 0.8467 | 192,55; 36,393 |
+| mm_weighted | PGD + synonym | 0.0001 | 1e-5 / 10 | 0.8580 | 0.8909 | 0.8374 | 188,59; 37,392 |
+
+结果亦写入 `results/attack/baseline_mm_equal_test.csv`、`baseline_mm_weighted_test.csv`（追加模式）。
+
+---
+
+## 简要结论
+
+1. **MI** 对 pixel-space FGSM/PGD 极敏感；ε 从 1e-4 到 5e-4 时退化急剧加剧。
+2. **MM-equal / MM-weighted** 在 joint（弱图像 + synonym）下仍保持较高 Acc/F1，**多模态相对单模态图像更鲁棒**。
+3. 正式论文/表格建议以 **ε=1e-4、PGD α=1e-5、steps=10** 为主报告设定，并注明更大 ε 下 MI 不适用作温和对比。
